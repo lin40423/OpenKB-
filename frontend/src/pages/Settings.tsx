@@ -7,7 +7,9 @@ import ConnectorCards from '@/components/ConnectorCards'
 import AboutTab from '@/components/AboutTab'
 import EntityTypesEditor from '@/components/EntityTypesEditor'
 import { cn } from '@/lib/utils'
-import { UnLanguageDatalist, UN_LANG_LIST_ID } from '@/components/UnLanguageDatalist'
+import LanguagePickerInput from '@/components/LanguagePickerInput'
+import ModelPickerInput from '@/components/ModelPickerInput'
+import ConnectionTestControl from '@/components/ConnectionTestControl'
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -208,12 +210,13 @@ export default function Settings() {
               <div className="mt-4 grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="text-[12px] font-medium text-muted-foreground">{t('common:fields.model')}</label>
-                  <input
+                  <ModelPickerInput
                     value={model}
                     disabled={loading || !config}
-                    onChange={(e) => setModel(e.target.value)}
+                    apiKey={apiKey}
+                    apiBase={apiBase}
+                    onChange={setModel}
                     placeholder="gpt-5.4"
-                    className={inputCls}
                   />
                 </div>
                 <div>
@@ -302,6 +305,18 @@ export default function Settings() {
                     className={inputCls}
                   />
                 </div>
+                <div className="pt-1">
+                  <ConnectionTestControl
+                    model={model}
+                    apiKey={apiKey}
+                    apiBase={apiBase}
+                    disabled={loading || !config}
+                    onApplyFix={(fix) => {
+                      if (fix.apiBase) setApiBase(fix.apiBase)
+                      if (fix.model) setModel(fix.model)
+                    }}
+                  />
+                </div>
               </div>
             </div>
 
@@ -316,15 +331,13 @@ export default function Settings() {
               <div>
                 <label className="text-[13px] font-semibold text-foreground">{t('common:fields.wikiLanguage')}</label>
                 <p className="mt-0.5 text-[12px] text-muted-foreground">{t('settings:general.langDesc')}</p>
-                <input
-                  list={UN_LANG_LIST_ID}
+                <LanguagePickerInput
                   value={language}
                   disabled={loading || !config}
-                  onChange={(e) => setLanguage(e.target.value)}
+                  onChange={setLanguage}
                   placeholder="en"
-                  className={cn(inputCls, 'max-w-[240px]')}
+                  className="max-w-[240px]"
                 />
-                <UnLanguageDatalist />
               </div>
 
               <div>

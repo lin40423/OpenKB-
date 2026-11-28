@@ -5,11 +5,12 @@ import * as Dialog from '@radix-ui/react-dialog'
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { FileText, Link2, Loader2, Pencil, Upload, RefreshCw, Settings2, Trash2, Circle, CheckCircle2, CircleSlash2, XCircle, X, BookOpen } from 'lucide-react'
 import { toast } from 'sonner'
-import { deletePage, editPage, getDocumentSource, getKbInventory, getPage, getPageLinks, type DocumentSource, type KbInventory, type WikiDocument } from '@/api/wiki'
+import { deletePage, editPage, getDocumentSource, getKbInventory, getPage, getPageLinks, type DocumentSource, type KbInventory, type KbSearchHit, type WikiDocument } from '@/api/wiki'
 import { streamUpload, removeDocument, type AddResult } from '@/api/maintenance'
 import { ApiError } from '@/api/client'
 import MarkdownView from '@/components/MarkdownView'
 import PageList from '@/components/PageList'
+import KbSearchBar from '@/components/KbSearchBar'
 import ConnectorCards from '@/components/ConnectorCards'
 import KbOverviewCards, { type Section } from '@/components/KbOverviewCards'
 import KbSettingsSheet from '@/components/KbSettingsSheet'
@@ -210,6 +211,15 @@ export default function KbDetail() {
     }
   }, [id])
 
+  // Auto-refresh inventory whenever a background compile job completes.
+  useEffect(() => {
+    const onDone = () => {
+      void refreshInventory()
+    }
+    window.addEventListener('openkb:job-finished', onDone)
+    return () => window.removeEventListener('openkb:job-finished', onDone)
+  }, [refreshInventory])
+
   /** The open page was deleted (F2): close the now-gone page and refresh the
    *  inventory — backlink pages changed on disk too (their [[links]] were
    *  demoted to plain text). */
@@ -241,6 +251,7 @@ export default function KbDetail() {
     async (files: File[]) => {
       if (files.length === 0 || uploading) return
       setUploading(true)
+      window.dispatchEvent(new CustomEvent('openkb:upload-started'))
       // Seed one row per selected file so the UI shows the full set immediately,
       // then flip each to processing/terminal as SSE events arrive. Each row gets
       // a stable generated id (its React key); rows are correlated to backend
@@ -407,16 +418,32 @@ export default function KbDetail() {
             room to spare. The reserve lives on this control row (not the header
             div) so the overview cards below keep symmetric px-6 width. */}
         <div className="flex items-center gap-3 pr-28">
-          <span className="w-3 h-3 rounded-full bg-accent-brand" />
-          <h1 className="text-[19px] font-extrabold tracking-tight text-foreground">{id}</h1>
-          <button
-            onClick={() => setSettingsOpen(true)}
-            title={t('kb:settingsButton')}
-            aria-label={t('kb:settingsButton')}
-            className="ml-auto grid h-8 w-8 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
-          >
-            <Settings2 className="w-4 h-4" />
-          </button>
+          <span className="w-3 h-3 rounded-full bg-accent-brand shrink-0" />
+          <h1 className="text-[19px] font-extrabold tracking-tight text-foreground truncate">{id}</h1>
+          <div className="ml-auto flex items-center gap-2">
+            <KbSearchBar
+              kb={id}
+              onSelectHit={(hit: KbSearchHit) => {
+                if (
+                  hit.section === 'concepts' ||
+                  hit.section === 'entities' ||
+                  hit.section === 'summaries' ||
+                  hit.section === 'reports'
+                ) {
+                  setSection(hit.section)
+                }
+                openPath(hit.path)
+              }}
+            />
+            <button
+              onClick={() => setSettingsOpen(true)}
+              title={t('kb:settingsButton')}
+              aria-label={t('kb:settingsButton')}
+              className="grid h-8 w-8 shrink-0 place-items-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-foreground"
+            >
+              <Settings2 className="w-4 h-4" />
+            </button>
+          </div>
         </div>
         {inv && (
           <KbOverviewCards inv={inv} docCount={docCount} active={section} onSelect={selectSection} />

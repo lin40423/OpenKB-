@@ -421,15 +421,27 @@ def _llm_call(
     if kwargs:
         logger.debug("LLM kwargs [%s]: %s", step_name, kwargs)
 
+    from openkb.job_tracker import job_tracker
+
+    job_tracker.check_cancelled()
+    step_id = job_tracker.step_start(step_name)
     spinner = _Spinner(step_name)
     spinner.start()
     t0 = time.time()
 
-    response = litellm.completion(model=model, messages=messages, **kwargs)
+    try:
+        response = litellm.completion(model=model, messages=messages, **kwargs)
+    except Exception:
+        spinner.stop("failed")
+        job_tracker.step_end(step_id, elapsed_s=time.time() - t0, error=True)
+        raise
+
     content = response.choices[0].message.content or ""
     truncated = _warn_if_truncated(response, step_name, kwargs.get("max_tokens"))
-
-    spinner.stop(_format_usage(time.time() - t0, response.usage))
+    elapsed = time.time() - t0
+    spinner.stop(_format_usage(elapsed, response.usage))
+    job_tracker.step_end(step_id, elapsed_s=elapsed, usage=response.usage)
+    job_tracker.check_cancelled()
     logger.debug(
         "LLM response [%s]:\n%s", step_name, content[:500] + ("..." if len(content) > 500 else "")
     )
@@ -464,15 +476,26 @@ async def _llm_call_async(
     if kwargs:
         logger.debug("LLM kwargs [%s]: %s", step_name, kwargs)
 
+    from openkb.job_tracker import job_tracker
+
+    job_tracker.check_cancelled()
+    step_id = job_tracker.step_start(step_name)
     t0 = time.time()
 
-    response = await litellm.acompletion(model=model, messages=messages, **kwargs)
+    try:
+        response = await litellm.acompletion(model=model, messages=messages, **kwargs)
+    except Exception:
+        job_tracker.step_end(step_id, elapsed_s=time.time() - t0, error=True)
+        raise
+
     content = response.choices[0].message.content or ""
     truncated = _warn_if_truncated(response, step_name, kwargs.get("max_tokens"))
 
     elapsed = time.time() - t0
     sys.stdout.write(f"    {step_name}... {_format_usage(elapsed, response.usage)}\n")
     sys.stdout.flush()
+    job_tracker.step_end(step_id, elapsed_s=elapsed, usage=response.usage)
+    job_tracker.check_cancelled()
     logger.debug(
         "LLM response [%s]:\n%s", step_name, content[:500] + ("..." if len(content) > 500 else "")
     )
@@ -1985,8 +2008,11 @@ async def _compile_concepts(
     # Concepts and entities are independent and share the cached prompt
     # context + the same concurrency ``semaphore``, so overlap them in one
     # outer gather instead of running entities only after concepts finish.
+    from openkb.job_tracker import job_tracker
+
     total = len(tasks)
     etotal = len(entity_tasks)
+    job_tracker.set_plan_total(total + etotal)
     if tasks:
         sys.stdout.write(f"    Generating {total} concept(s) (concurrency={max_concurrency})...\n")
         sys.stdout.flush()
@@ -2002,6 +2028,7 @@ async def _compile_concepts(
             asyncio.gather(*tasks, return_exceptions=True),
             asyncio.gather(*entity_tasks, return_exceptions=True),
         )
+    job_tracker.check_cancelled()
 
     if tasks:
         failure_types: list[str] = []

@@ -29,8 +29,10 @@ from starlette.concurrency import run_in_threadpool
 from openkb.agent.chat import build_chat_session_agent, iter_chat_turn_events
 from openkb.agent.chat_session import delete_session, list_sessions, load_session
 from openkb.agent.query import build_run_config_from_bundle, run_query
+from openkb.api_add_stream import _stream_add_uploads
 from openkb.api_config import apply_kb_config_patch, read_kb_config
 from openkb.api_config_router import config_router
+from openkb.api_jobs_router import jobs_router
 from openkb.api_documents_router import documents_router
 from openkb.api_graph import graph_router
 from openkb.api_helpers import (
@@ -45,7 +47,6 @@ from openkb.api_helpers import (
     _resolve_kb,
     _run_add_uploads,
     _save_query_answer,
-    _stream_add_uploads,
     _stream_chat,
     _stream_deck,
     _stream_query,
@@ -166,6 +167,7 @@ def create_app() -> FastAPI:
     app.include_router(graph_router)
     app.include_router(output_router)
     app.include_router(config_router)
+    app.include_router(jobs_router)
     app.include_router(kbs_router)
     app.include_router(pages_router)
     app.include_router(documents_router)

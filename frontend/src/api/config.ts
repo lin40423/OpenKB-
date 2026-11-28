@@ -51,3 +51,37 @@ export function getGlobalConfig(): Promise<GlobalConfig> {
 export function patchGlobalConfig(patch: GlobalConfigPatch): Promise<GlobalConfig> {
   return apiFetch<GlobalConfig>("/api/v1/config", { method: "PATCH", body: patch })
 }
+
+export interface FetchModelsRequest {
+  kb?: string
+  api_key?: string
+  openai_api_base?: string
+}
+
+export interface FetchModelsResponse {
+  models: string[]
+  uses_custom_base: boolean
+}
+
+export function fetchProviderModels(req: FetchModelsRequest = {}): Promise<FetchModelsResponse> {
+  return apiFetch<FetchModelsResponse>("/api/v1/models", { method: "POST", body: req })
+}
+
+export interface TestConnectionRequest {
+  kb?: string
+  model?: string
+  api_key?: string
+  openai_api_base?: string
+}
+
+export interface TestConnectionResponse {
+  ok: boolean
+  message: string
+  latency_ms?: number | null
+  suggested_api_base?: string | null
+  suggested_model?: string | null
+}
+
+export function testProviderConnection(req: TestConnectionRequest = {}): Promise<TestConnectionResponse> {
+  return apiFetch<TestConnectionResponse>("/api/v1/test-connection", { method: "POST", body: req })
+}

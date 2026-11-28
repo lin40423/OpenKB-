@@ -146,6 +146,9 @@ class ListResponse(BaseModel):
     concepts: list[str]
     entities: list[str]
     reports: list[str]
+    # Additive: maps wiki page ref (e.g. "concepts/cognitive-economics") to its
+    # first Markdown H1 heading so UI lists can show localized human titles.
+    page_titles: dict[str, str] = Field(default_factory=dict)
 
 
 class StatusResponse(BaseModel):
@@ -493,3 +496,50 @@ class KbConfigPatchRequest(BaseModel):
     config: dict[str, Any] | None = None
     api_key: SecretStr | None = None
     openai_api_base: str | None = None
+
+
+class FetchModelsRequest(BaseModel):
+    kb: str | None = None
+    api_key: SecretStr | None = None
+    openai_api_base: str | None = None
+
+
+class FetchModelsResponse(BaseModel):
+    models: list[str]
+    uses_custom_base: bool
+
+
+class TestConnectionRequest(BaseModel):
+    kb: str | None = None
+    model: str | None = None
+    api_key: SecretStr | None = None
+    openai_api_base: str | None = None
+
+
+class TestConnectionResponse(BaseModel):
+    ok: bool
+    message: str
+    latency_ms: int | None = None
+    suggested_api_base: str | None = None
+    suggested_model: str | None = None
+
+
+class KbSearchRequest(BaseModel):
+    kb: str = Field(..., min_length=1)
+    query: str = Field(..., min_length=1)
+    limit: int = Field(default=30, ge=1, le=100)
+
+
+class KbSearchHit(BaseModel):
+    path: str
+    section: str
+    name: str
+    title: str
+    snippet: str
+    score: int
+
+
+class KbSearchResponse(BaseModel):
+    hits: list[KbSearchHit]
+
+

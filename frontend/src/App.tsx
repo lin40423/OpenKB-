@@ -24,6 +24,7 @@ import ChatSession from "@/pages/ChatSession"
 import KbList from "@/pages/KbList"
 import KbDetail from "@/pages/KbDetail"
 import Settings from "@/pages/Settings"
+import CompileProgressWidget from "@/components/CompileProgressWidget"
 
 /** Remount KbDetail per KB so its page/tree state resets cleanly on nav. */
 function KbDetailRoute() {
@@ -180,6 +181,7 @@ export default function App() {
           </main>
         </div>
         <ConnectionDialog open={authOpen} onOpenChange={setAuthOpen} />
+        <CompileProgressWidget />
         <Toaster />
       </div>
     </MotionConfig>

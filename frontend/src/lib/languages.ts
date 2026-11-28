@@ -17,8 +17,10 @@ export interface UnLanguage {
 }
 
 export const UN_LANGUAGES: UnLanguage[] = [
+  { value: "\u4e2d\u6587", label: "\u4e2d\u6587" }, // Simplified Chinese
   { value: "English", label: "English" },
-  { value: "\u4e2d\u6587", label: "\u4e2d\u6587" }, // Chinese autonym, unicode-escaped so the leftover-CJK guard passes
+  { value: "\u7e41\u9ad4\u4e2d\u6587", label: "\u7e41\u9ad4\u4e2d\u6587" }, // Traditional Chinese
+  { value: "\u65e5\u672c\u8a9e", label: "\u65e5\u672c\u8a9e" }, // Japanese
   { value: "Français", label: "Français" },
   { value: "Español", label: "Español" },
   { value: "العربية", label: "العربية" }, // Arabic

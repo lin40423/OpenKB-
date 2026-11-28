@@ -19,7 +19,38 @@
   "entityTypes": {
     "placeholder": "输入类型，按 Enter 添加",
     "removeAria": "移除类型 {{type}}",
-    "always": "始终包含"
+    "always": "始终包含",
+    "presetsLabel": "场景预设：",
+    "presets": {
+      "legalPaper": "法学论文",
+      "judgment": "判决书",
+      "monograph": "学术专著",
+      "default": "通用默认"
+    }
+  },
+  "modelPicker": {
+    "fetch": "拉取模型",
+    "fetching": "拉取中…",
+    "fetchedToast": "已拉取 {{count}} 个可用模型",
+    "emptyToast": "接口未返回可用模型列表",
+    "fetchError": "拉取模型失败：{{error}}",
+    "searchPlaceholder": "搜索模型…",
+    "noMatch": "没有匹配的模型",
+    "countHint": "共 {{count}} 个模型（选择后将自动补全协议前缀）",
+    "toggleAria": "展开或收起模型列表"
+  },
+  "languagePicker": {
+    "toggleAria": "展开或收起语言列表",
+    "hint": "可直接点击选择，也可手动输入任意其他语言"
+  },
+  "connTest": {
+    "button": "测试连接",
+    "testing": "测试中…",
+    "success": "连接成功（{{ms}} ms）",
+    "failed": "连接失败：{{error}}",
+    "fixSuggest": "检测到配置可自动修正：",
+    "applyFix": "一键修复",
+    "fixApplied": "已自动填入修正值，请记得点击保存"
   },
   "errors": {
     "requestFailed": "请求失败",
@@ -57,5 +88,38 @@
   "connector": {
     "tooltip": "云端同步开发中 · 去 GitHub 投票表达需求",
     "vote": "想要它？去投票"
+  },
+  "compileProgress": {
+    "statusRunning": "正在编译 · {{kb}}",
+    "statusCancelling": "正在中止编译…",
+    "statusCompleted": "编译完成 · {{kb}}",
+    "statusCancelled": "已中止编译 · {{kb}}",
+    "statusFailed": "编译失败 · {{kb}}",
+    "elapsed": "已耗时 {{time}}",
+    "toggleAria": "展开或收起编译详情",
+    "cancelBtn": "中止编译",
+    "cancellingBtn": "中止中…",
+    "cancelRequested": "已请求中止，当前步骤结束后将安全回滚",
+    "cancelError": "中止请求失败",
+    "slowHint": "模型响应较慢，仍在正常等待返回中…",
+    "itemsCount": "已完成 {{done}} / {{total}} 个概念与实体",
+    "doneSummary": "新增 {{added}} 篇 · 跳过 {{skipped}} 篇",
+    "stages": {
+      "prepare": "准备",
+      "summary": "摘要",
+      "plan": "规划",
+      "generate": "逐项编译",
+      "finalize": "提交"
+    },
+    "stepNames": {
+      "summary": "生成论文摘要",
+      "plan": "规划概念与实体清单",
+      "rewrite": "整理摘要双链",
+      "file": "开始处理：{{name}}",
+      "concept": "新增概念：{{name}}",
+      "entity": "新增实体：{{name}}",
+      "merge": "增量合并：{{name}}",
+      "tree": "构建章节树：{{name}}"
+    }
   }
 }

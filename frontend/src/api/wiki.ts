@@ -38,6 +38,24 @@ export interface KbInventory {
   concepts: string[]
   entities: string[]
   reports: string[]
+  page_titles?: Record<string, string>
+}
+
+export interface KbSearchHit {
+  path: string
+  section: "concepts" | "entities" | "summaries" | "reports" | string
+  name: string
+  title: string
+  snippet: string
+  score: number
+}
+
+export interface KbSearchResponse {
+  hits: KbSearchHit[]
+}
+
+export function searchKb(kb: string, query: string, limit = 30): Promise<KbSearchResponse> {
+  return apiFetch<KbSearchResponse>("/api/v1/search", { body: { kb, query, limit } })
 }
 
 export function getGraph(kb: string): Promise<GraphData> {

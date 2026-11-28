@@ -20,6 +20,14 @@ from openkb.state import HashRegistry
 logger = logging.getLogger(__name__)
 
 
+def estimate_md_page_count(text: str, chars_per_page: int = 1500) -> int:
+    """Estimate logical page count for a Markdown document (~1500 chars/page)."""
+    length = len(text.strip())
+    if length == 0:
+        return 1
+    return max(1, (length + chars_per_page - 1) // chars_per_page)
+
+
 @dataclass
 class ConvertResult:
     """Result returned by :func:`convert_document`."""
@@ -196,7 +204,7 @@ def convert_document(
             shutil.copy2(src, raw_dest)
 
         # ------------------------------------------------------------------
-        # 3. PDF long-doc detection
+        # 3. Long-doc detection (PDF by real page count; Markdown by virtual pages)
         # ------------------------------------------------------------------
         if src.suffix.lower() == ".pdf":
             page_count = get_pdf_page_count(src)
@@ -207,6 +215,27 @@ def convert_document(
                     threshold,
                     src.name,
                 )
+                return ConvertResult(
+                    raw_path=raw_dest,
+                    is_long_doc=True,
+                    file_hash=file_hash,
+                    doc_name=doc_name,
+                )
+        elif src.suffix.lower() == ".md":
+            md_text = src.read_text(encoding="utf-8", errors="ignore")
+            md_pages = estimate_md_page_count(md_text)
+            if md_pages >= threshold:
+                logger.info(
+                    "Long Markdown detected (~%d virtual pages >= %d threshold): %s",
+                    md_pages,
+                    threshold,
+                    src.name,
+                )
+                images_dir = artifact_root / "wiki" / "sources" / "images" / doc_name
+                images_dir.mkdir(parents=True, exist_ok=True)
+                rewritten = copy_relative_images(md_text, src.parent, doc_name, images_dir)
+                if rewritten != md_text:
+                    atomic_write_text(raw_dest, rewritten)
                 return ConvertResult(
                     raw_path=raw_dest,
                     is_long_doc=True,

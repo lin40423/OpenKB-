@@ -338,53 +338,58 @@ async def _run_add_uploads(
     *,
     bundle=None,
 ) -> AddResponse:
-    results = []
-    for saved_path, original_name in saved_uploads:
-        results.append(await _add_saved_file(kb_dir, saved_path, original_name, bundle=bundle))
-    return _summarize_add_results(kb, results)
+    from openkb.job_tracker import JobCancelledError, job_tracker
 
-
-async def _stream_add_uploads(
-    kb: str,
-    kb_dir: Path,
-    saved_uploads: list[tuple[Path, str]],
-    *,
-    bundle=None,
-) -> AsyncIterator[str]:
-    yield _sse(
-        "start",
-        {"endpoint": "add", "kb": kb, "file_count": len(saved_uploads)},
-    )
+    job = job_tracker.create_job(kb, len(saved_uploads))
+    token = job_tracker.bind_context(job.job_id)
     results: list[AddFileItem] = []
     try:
-        for saved_path, original_name in saved_uploads:
-            yield _sse(
-                "uploaded",
-                {"original_name": original_name, "saved_path": str(saved_path)},
-            )
-            yield _sse(
-                "file_start",
-                {"original_name": original_name, "saved_path": str(saved_path)},
-            )
-            item = await _add_saved_file(kb_dir, saved_path, original_name, bundle=bundle)
+        for idx, (saved_path, original_name) in enumerate(saved_uploads):
+            job_tracker.check_cancelled(job.job_id)
+            job_tracker.start_file(job.job_id, idx, original_name)
+            item = await _add_saved_file(kb_dir, saved_path, original_name, bundle=bundle, job_id=job.job_id)
             results.append(item)
-            yield _sse("file_done", _model_payload(item))
+            job_tracker.finish_file(job.job_id, item.status)
         final = _summarize_add_results(kb, results)
-        yield _sse("final", _model_payload(final))
-    except HTTPException as exc:
-        yield _sse("error", {"message": exc.detail})
+        job_status = "failed" if (final.added_count == 0 and final.failed_count > 0) else "completed"
+        job_tracker.finish_job(job.job_id, status=job_status)
+        return final
+    except JobCancelledError:
+        for saved_path, _ in saved_uploads[len(results) :]:
+            saved_path.unlink(missing_ok=True)
+        job_tracker.finish_job(job.job_id, status="cancelled", message="Cancelled by user.")
+        return _summarize_add_results(kb, results)
     except Exception as exc:
-        yield _sse("error", {"message": f"Add failed: {exc}"})
-    yield _sse("done", {})
+        job_tracker.finish_job(job.job_id, status="failed", message=str(exc))
+        raise
+    finally:
+        job_tracker.reset_context(token)
 
 
 async def _add_saved_file(
-    kb_dir: Path, saved_path: Path, original_name: str, *, bundle=None
+    kb_dir: Path, saved_path: Path, original_name: str, *, bundle=None, job_id: str | None = None
 ) -> AddFileItem:
-    result = await run_in_threadpool(_add_for_api, saved_path, kb_dir, bundle=bundle)
+    from openkb.job_tracker import JobCancelledError, job_tracker
+
+    def _run_in_ctx() -> Any:
+        tok = job_tracker.bind_context(job_id) if job_id else None
+        try:
+            return _add_for_api(saved_path, kb_dir, bundle=bundle)
+        finally:
+            if tok is not None:
+                job_tracker.reset_context(tok)
+
+    try:
+        result = await run_in_threadpool(_run_in_ctx)
+    except JobCancelledError:
+        saved_path.unlink(missing_ok=True)
+        raise
     item = AddFileItem(**result.__dict__)
     item.original_name = original_name
-    if item.status == "skipped":
+    if item.status in ("skipped", "failed"):
+        # Skipped: content already in the KB. Failed: nothing was registered
+        # and the committed raw/ copy was rolled back — the uploaded file is
+        # pure residue, and leaving it would make a retry land as "<name>-1".
         saved_path.unlink(missing_ok=True)
         item.saved_path = None
     return item

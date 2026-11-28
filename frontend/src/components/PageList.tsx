@@ -50,19 +50,29 @@ export default function PageList({
         ) : (
           slice.map((name) => {
             const path = pathFor(type, name)
+            const displayTitle = inv?.page_titles?.[path] || name
+            const showSlug = displayTitle !== name
             return (
               <button
                 key={path}
                 onClick={() => onOpen(path)}
+                title={showSlug ? `${displayTitle} (${name})` : displayTitle}
                 className={cn(
-                  "w-full flex items-center gap-2 px-2.5 h-8 rounded-apple-sm text-left text-[12.5px] transition-colors duration-fast ease-out-apple",
+                  "w-full flex items-start gap-2 px-2.5 py-1.5 rounded-apple-sm text-left text-[12.5px] transition-colors duration-fast ease-out-apple",
                   path === activePath
                     ? "bg-accent-brand/10 text-accent-brand font-medium"
-                    : "text-muted-foreground hover:bg-accent/50 hover:text-foreground",
+                    : "text-foreground/85 hover:bg-accent/50 hover:text-foreground",
                 )}
               >
-                <FileText className="w-3.5 h-3.5 shrink-0 opacity-50" />
-                <span className="truncate font-mono2 text-[12px]">{name}</span>
+                <FileText className="w-3.5 h-3.5 shrink-0 opacity-50 mt-0.5" />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-[12.5px] leading-snug">{displayTitle}</div>
+                  {showSlug && (
+                    <div className="truncate font-mono2 text-[10.5px] text-muted-foreground/70 leading-tight mt-0.5">
+                      {name}
+                    </div>
+                  )}
+                </div>
               </button>
             )
           })

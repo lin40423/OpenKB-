@@ -243,14 +243,15 @@ SUPPORTED_EXTENSIONS = {
 # Map raw doc types to display types
 _TYPE_DISPLAY_MAP = {
     "long_pdf": "pageindex",
+    "long_md": "pageindex",
     "pageindex_cloud": "pageindex",
 }
 
 # Registry types that were compiled via the long-doc pipeline (tree + per-page
 # JSON source), as opposed to short docs (markdown source). Both the local
-# long-PDF type and cloud imports belong here — they share the long-doc
+# long-PDF/long-MD types and cloud imports belong here — they share the long-doc
 # summary/source layout and recompile path.
-_LONG_DOC_TYPES = {"long_pdf", "pageindex_cloud"}
+_LONG_DOC_TYPES = {"long_pdf", "long_md", "pageindex_cloud"}
 
 
 def _is_long_doc(meta: dict) -> bool:
@@ -429,11 +430,16 @@ def _snapshot_add_paths(
 
 
 def _run_compile_with_retry(coro_factory, label: str) -> None:
+    from openkb.job_tracker import JobCancelledError
+
     click.echo(f"  {label}...")
     for attempt in range(2):
         try:
             asyncio.run(coro_factory())
             return
+        except JobCancelledError:
+            click.echo("  Compilation cancelled by user.")
+            raise
         except Exception as exc:
             if attempt == 0:
                 click.echo("  Retrying compilation in 2s...")
@@ -442,6 +448,30 @@ def _run_compile_with_retry(coro_factory, label: str) -> None:
                 click.echo(f"  [ERROR] Compilation failed: {exc}")
                 logger.debug("Compilation traceback:", exc_info=True)
                 raise
+
+
+def _is_redundant_raw_upload(file_path: Path, raw_path: Path | None, kb_dir: Path) -> bool:
+    """True when ``file_path`` is a raw/ upload duplicated by the canonical raw copy.
+
+    Only fires for files living directly in ``<kb>/raw`` (API uploads / watch
+    drops) whose sanitized canonical copy differs in name but not in bytes.
+    CLI adds of files outside raw/ are never touched.
+    """
+    if raw_path is None:
+        return False
+    try:
+        raw_dir = (kb_dir / "raw").resolve()
+        src = file_path.resolve()
+        dst = raw_path.resolve()
+        if src == dst or src.parent != raw_dir or dst.parent != raw_dir:
+            return False
+        if not (src.is_file() and dst.is_file()):
+            return False
+        from openkb.state import HashRegistry
+
+        return HashRegistry.hash_file(src) == HashRegistry.hash_file(dst)
+    except OSError:
+        return False
 
 
 def add_single_file(
@@ -503,6 +533,7 @@ def _add_single_file_locked(
     index_result = None  # populated only on the long-doc branch
 
     final_raw, final_source = _final_artifact_paths(result, kb_dir)
+    redundant_uploads: list[Path] = []
 
     def commit_body(snapshot) -> None:
         nonlocal index_result
@@ -525,9 +556,16 @@ def _add_single_file_locked(
             files_root = kb_dir / ".openkb" / "files"
             blobs_before = set(files_root.glob("*/*")) if files_root.exists() else set()
             try:
-                from openkb.indexer import index_long_document
+                if result.raw_path.suffix.lower() == ".md":
+                    from openkb.indexer import index_long_markdown
 
-                index_result = index_long_document(result.raw_path, kb_dir, doc_name=doc_name)
+                    index_result = index_long_markdown(
+                        result.raw_path, kb_dir, doc_name=doc_name, bundle=bundle
+                    )
+                else:
+                    from openkb.indexer import index_long_document
+
+                    index_result = index_long_document(result.raw_path, kb_dir, doc_name=doc_name)
             except Exception as exc:
                 click.echo(f"  [ERROR] Indexing failed: {exc}")
                 logger.debug("Indexing traceback:", exc_info=True)
@@ -582,7 +620,10 @@ def _add_single_file_locked(
         # Register hash only after successful compilation.
         if result.file_hash:
             registry = HashRegistry(openkb_dir / "hashes.json")
-            doc_type = "long_pdf" if result.is_long_doc else file_path.suffix.lstrip(".")
+            if result.is_long_doc:
+                doc_type = "long_md" if file_path.suffix.lower() == ".md" else "long_pdf"
+            else:
+                doc_type = file_path.suffix.lstrip(".")
             meta = {
                 "name": file_path.name,
                 "doc_name": doc_name,
@@ -595,6 +636,15 @@ def _add_single_file_locked(
                 meta["source_path"] = _registry_path(result.source_path, kb_dir)
             if index_result is not None:
                 meta["doc_id"] = index_result.doc_id
+                if index_result.page_count is not None:
+                    meta["pages"] = index_result.page_count
+            if _is_redundant_raw_upload(file_path, result.raw_path, kb_dir):
+                # API upload kept the original filename (e.g. with Chinese
+                # punctuation) while the converter published a sanitized copy
+                # of identical bytes. Point the registry at the canonical copy;
+                # the upload itself is deleted after commit.
+                meta["path"] = meta["raw_path"]
+                redundant_uploads.append(file_path)
             registry.remove_by_doc_name(doc_name)
             for existing_hash, existing_meta in list(registry.all_entries().items()):
                 if (
@@ -608,6 +658,13 @@ def _add_single_file_locked(
     def append_ingest_log() -> None:
         append_log(kb_dir / "wiki", "ingest", file_path.name)
 
+    def drop_redundant_uploads() -> None:
+        for path in redundant_uploads:
+            try:
+                path.unlink(missing_ok=True)
+            except OSError:
+                logger.debug("Could not remove redundant upload %s", path, exc_info=True)
+
     from openkb.add_coordinator import AddMutationPlan, run_add_mutation
 
     plan = AddMutationPlan(
@@ -619,7 +676,7 @@ def _add_single_file_locked(
         },
         touched_paths=_snapshot_add_paths(kb_dir, doc_name, final_raw, final_source),
         body=commit_body,
-        post_commit_hooks=[append_ingest_log],
+        post_commit_hooks=[append_ingest_log, drop_redundant_uploads],
         hardlink_dirs={
             kb_dir / "wiki" / "concepts",
             kb_dir / "wiki" / "entities",
@@ -627,6 +684,9 @@ def _add_single_file_locked(
         staging_dirs=[staging_dir],
     )
     if not run_add_mutation(kb_dir, plan):
+        from openkb.job_tracker import job_tracker
+
+        job_tracker.check_cancelled()
         return "failed"
     click.echo(f"  [OK] {file_path.name} added to knowledge base.")
     return "added"
@@ -3626,6 +3686,32 @@ def initialize_kb(
     }
 
 
+def _extract_wiki_h1(md_path: Path) -> str | None:
+    """Read the first Markdown H1 heading from a wiki page (skipping YAML frontmatter)."""
+    try:
+        with md_path.open("r", encoding="utf-8", errors="ignore") as f:
+            in_frontmatter = False
+            for idx in range(40):
+                line = f.readline()
+                if not line:
+                    break
+                stripped = line.strip()
+                if idx == 0 and stripped == "---":
+                    in_frontmatter = True
+                    continue
+                if in_frontmatter:
+                    if stripped == "---":
+                        in_frontmatter = False
+                    continue
+                if stripped.startswith("# "):
+                    title = stripped[2:].strip()
+                    if title:
+                        return title
+    except OSError:
+        return None
+    return None
+
+
 def get_kb_list(kb_dir: Path) -> dict[str, Any]:
     """Return a structured inventory of the knowledge base (REST ``/list``)."""
     openkb_dir = kb_dir / ".openkb"
@@ -3650,19 +3736,35 @@ def get_kb_list(kb_dir: Path) -> dict[str, Any]:
     concepts_dir = kb_dir / "wiki" / "concepts"
     entities_dir = kb_dir / "wiki" / "entities"
     reports_dir = kb_dir / "wiki" / "reports"
+
+    summaries = sorted(p.stem for p in summaries_dir.glob("*.md")) if summaries_dir.exists() else []
+    concepts = sorted(p.stem for p in concepts_dir.glob("*.md")) if concepts_dir.exists() else []
+    entities = sorted(p.stem for p in entities_dir.glob("*.md")) if entities_dir.exists() else []
+    reports = sorted(p.name for p in reports_dir.glob("*.md")) if reports_dir.exists() else []
+
+    page_titles: dict[str, str] = {}
+    for section, directory, items, has_ext in (
+        ("summaries", summaries_dir, summaries, False),
+        ("concepts", concepts_dir, concepts, False),
+        ("entities", entities_dir, entities, False),
+        ("reports", reports_dir, reports, True),
+    ):
+        if not directory.exists():
+            continue
+        for item in items:
+            md_path = directory / (item if has_ext else f"{item}.md")
+            title = _extract_wiki_h1(md_path)
+            if title:
+                page_titles[f"{section}/{item}"] = title
+
     return {
         "documents": documents,
         "document_count": len(documents),
-        "summaries": sorted(p.stem for p in summaries_dir.glob("*.md"))
-        if summaries_dir.exists()
-        else [],
-        "concepts": sorted(p.stem for p in concepts_dir.glob("*.md"))
-        if concepts_dir.exists()
-        else [],
-        "entities": sorted(p.stem for p in entities_dir.glob("*.md"))
-        if entities_dir.exists()
-        else [],
-        "reports": sorted(p.name for p in reports_dir.glob("*.md")) if reports_dir.exists() else [],
+        "summaries": summaries,
+        "concepts": concepts,
+        "entities": entities,
+        "reports": reports,
+        "page_titles": page_titles,
     }
 
 

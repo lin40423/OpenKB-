@@ -19,7 +19,38 @@
   "entityTypes": {
     "placeholder": "Add a type, press Enter",
     "removeAria": "Remove type {{type}}",
-    "always": "always included"
+    "always": "always included",
+    "presetsLabel": "Presets:",
+    "presets": {
+      "legalPaper": "Legal Paper",
+      "judgment": "Court Judgment",
+      "monograph": "Monograph / Book",
+      "default": "General Default"
+    }
+  },
+  "modelPicker": {
+    "fetch": "Fetch models",
+    "fetching": "Fetching…",
+    "fetchedToast": "Fetched {{count}} models",
+    "emptyToast": "Provider returned an empty model list",
+    "fetchError": "Failed to fetch models: {{error}}",
+    "searchPlaceholder": "Filter models…",
+    "noMatch": "No matching models",
+    "countHint": "{{count}} models (provider prefix added automatically for custom endpoints)",
+    "toggleAria": "Toggle model list"
+  },
+  "languagePicker": {
+    "toggleAria": "Toggle language list",
+    "hint": "Pick a language or type any custom language freely"
+  },
+  "connTest": {
+    "button": "Test connection",
+    "testing": "Testing…",
+    "success": "Connected ({{ms}} ms)",
+    "failed": "Connection failed: {{error}}",
+    "fixSuggest": "Auto-fix detected:",
+    "applyFix": "Apply fix",
+    "fixApplied": "Applied suggested fix — remember to save"
   },
   "errors": {
     "requestFailed": "Request failed",
@@ -57,5 +88,38 @@
   "connector": {
     "tooltip": "Cloud sync is in development · vote for it on GitHub",
     "vote": "Want it? Vote"
+  },
+  "compileProgress": {
+    "statusRunning": "Compiling · {{kb}}",
+    "statusCancelling": "Cancelling…",
+    "statusCompleted": "Compiled · {{kb}}",
+    "statusCancelled": "Cancelled · {{kb}}",
+    "statusFailed": "Compile failed · {{kb}}",
+    "elapsed": "Elapsed {{time}}",
+    "toggleAria": "Expand or collapse compile details",
+    "cancelBtn": "Stop compile",
+    "cancellingBtn": "Stopping…",
+    "cancelRequested": "Cancellation requested — will roll back safely after the current step",
+    "cancelError": "Failed to cancel compile job",
+    "slowHint": "Model response is slow, still waiting normally…",
+    "itemsCount": "Completed {{done}} / {{total}} concepts & entities",
+    "doneSummary": "{{added}} added · {{skipped}} skipped",
+    "stages": {
+      "prepare": "Prepare",
+      "summary": "Summary",
+      "plan": "Plan",
+      "generate": "Compile",
+      "finalize": "Commit"
+    },
+    "stepNames": {
+      "summary": "Generating document summary",
+      "plan": "Planning concepts & entities",
+      "rewrite": "Finalizing summary wikilinks",
+      "file": "Processing: {{name}}",
+      "concept": "New concept: {{name}}",
+      "entity": "New entity: {{name}}",
+      "merge": "Merging update: {{name}}",
+      "tree": "Indexing chapter tree: {{name}}"
+    }
   }
 }

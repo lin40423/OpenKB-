@@ -5,6 +5,7 @@ from __future__ import annotations
 import json as json_mod
 import logging
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
@@ -24,6 +25,7 @@ class IndexResult:
     doc_id: str
     description: str
     tree: dict
+    page_count: int | None = None
 
 
 @dataclass
@@ -279,7 +281,9 @@ def index_long_document(pdf_path: Path, kb_dir: Path, doc_name: str | None = Non
         _write_long_doc_artifacts(
             tree, all_pages, source_name, doc_id, kb_dir, description=description
         )
-        return IndexResult(doc_id=doc_id, description=description, tree=tree)
+        return IndexResult(
+            doc_id=doc_id, description=description, tree=tree, page_count=len(all_pages)
+        )
     except BaseException:
         # Best-effort: remove the blob this add created. A failure here (e.g. a
         # second interrupt) only means the blob may stay orphaned — the original
@@ -409,3 +413,372 @@ def import_cloud_document(doc_id: str, kb_dir: Path, path_key: str) -> CloudImpo
         name=cloud.cloud_name,
         description=cloud.description,
     )
+
+
+_SENTENCE_END_RE = re.compile(r"(?<=[。！？；!?;\n])|(?<=\.)(?=\s)")
+
+
+def _split_oversized_paragraph(para: str, max_chars: int) -> list[str]:
+    """Split one paragraph longer than ``max_chars``.
+
+    OCR output often has no blank lines, so a whole chapter can arrive as a
+    single "paragraph". Prefer sentence ends (Chinese and Western
+    punctuation, or line breaks); fall back to a hard character cut for runs
+    with no punctuation at all. Concatenating the pieces reproduces the
+    original text (modulo surrounding whitespace).
+    """
+    pieces = [s for s in _SENTENCE_END_RE.split(para) if s]
+    out: list[str] = []
+    buf = ""
+    for piece in pieces:
+        while len(piece) > max_chars:  # no punctuation for > max_chars chars
+            if buf:
+                out.append(buf)
+                buf = ""
+            out.append(piece[:max_chars])
+            piece = piece[max_chars:]
+        if buf and len(buf) + len(piece) > max_chars:
+            out.append(buf)
+            buf = piece
+        else:
+            buf += piece
+    if buf:
+        out.append(buf)
+    return [c.strip() for c in out if c.strip()]
+
+
+def _split_text_into_virtual_pages(text: str, max_chars: int = 3200) -> list[str]:
+    """Split a long section into virtual pages of at most ``max_chars``.
+
+    Paragraph boundaries are preferred; a single paragraph that alone exceeds
+    the limit is further split by sentence, then by characters.
+    """
+    stripped = text.strip()
+    if not stripped:
+        return []
+    if len(stripped) <= max_chars:
+        return [stripped]
+    paragraphs: list[str] = []
+    for para in stripped.split("\n\n"):
+        p = para.strip()
+        if not p:
+            continue
+        if len(p) > max_chars:
+            paragraphs.extend(_split_oversized_paragraph(p, max_chars))
+        else:
+            paragraphs.append(p)
+    chunks: list[str] = []
+    buf: list[str] = []
+    buf_len = 0
+    for p in paragraphs:
+        if buf and buf_len + len(p) + 2 > max_chars:
+            chunks.append("\n\n".join(buf))
+            buf = [p]
+            buf_len = len(p)
+        else:
+            buf.append(p)
+            buf_len += len(p) + (2 if buf_len else 0)
+    if buf:
+        chunks.append("\n\n".join(buf))
+    return chunks or [stripped]
+
+
+def _parse_markdown_tree(
+    markdown: str,
+    fallback_title: str,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Build a PageIndex-compatible heading tree and sequential virtual pages."""
+    import re
+
+    heading_re = re.compile(r"^(#{1,6})\s+(.+?)\s*#*\s*$")
+    lines = markdown.splitlines()
+
+    # Strip optional YAML frontmatter before parsing headings.
+    start_idx = 0
+    if lines and lines[0].strip() == "---":
+        for i in range(1, min(len(lines), 60)):
+            if lines[i].strip() == "---":
+                start_idx = i + 1
+                break
+
+    flat_sections: list[dict[str, Any]] = []
+    cur_level = 1
+    cur_title = fallback_title
+    cur_lines: list[str] = []
+    in_fence = False
+    saw_heading = False
+
+    def _flush() -> None:
+        body = "\n".join(cur_lines).strip()
+        if saw_heading or body:
+            flat_sections.append({"level": cur_level, "title": cur_title, "body": body})
+
+    for line in lines[start_idx:]:
+        stripped = line.strip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            cur_lines.append(line)
+            continue
+        if not in_fence:
+            m = heading_re.match(line)
+            if m:
+                if saw_heading or any(x.strip() for x in cur_lines):
+                    _flush()
+                saw_heading = True
+                cur_level = len(m.group(1))
+                cur_title = m.group(2).strip()
+                cur_lines = []
+                continue
+        cur_lines.append(line)
+    _flush()
+
+    pages: list[dict[str, Any]] = []
+
+    def _add_pages_for(title: str, body: str) -> tuple[int, int]:
+        full = f"## {title}\n\n{body}".strip() if body else f"## {title}"
+        chunks = _split_text_into_virtual_pages(full)
+        start_p = len(pages) + 1
+        for chunk in chunks:
+            pages.append({"page": len(pages) + 1, "content": chunk, "images": []})
+        end_p = max(start_p, len(pages))
+        return start_p, end_p
+
+    if not saw_heading:
+        chunks = _split_text_into_virtual_pages(markdown, max_chars=2400)
+        nodes: list[dict[str, Any]] = []
+        for idx, chunk in enumerate(chunks, start=1):
+            pages.append({"page": idx, "content": chunk, "images": []})
+            nodes.append(
+                {
+                    "title": f"{fallback_title} (Part {idx})",
+                    "start_index": idx,
+                    "end_index": idx,
+                    "summary": "",
+                    "nodes": [],
+                    "_body": chunk,
+                }
+            )
+        return nodes, pages
+
+    # Build nested tree from flat heading sections using a level stack.
+    roots: list[dict[str, Any]] = []
+    stack: list[tuple[int, dict[str, Any]]] = []
+    for sec in flat_sections:
+        lvl = sec["level"]
+        title = sec["title"]
+        body = sec["body"]
+        node: dict[str, Any] = {
+            "title": title,
+            "start_index": 0,
+            "end_index": 0,
+            "summary": "",
+            "nodes": [],
+            "_body": body,
+        }
+        if body or not stack:
+            sp, ep = _add_pages_for(title, body)
+            node["start_index"] = sp
+            node["end_index"] = ep
+        else:
+            # Heading-only container node: start/end will be derived from children.
+            node["start_index"] = len(pages) + 1
+            node["end_index"] = len(pages) + 1
+
+        while stack and stack[-1][0] >= lvl:
+            stack.pop()
+        if stack:
+            stack[-1][1]["nodes"].append(node)
+        else:
+            roots.append(node)
+        stack.append((lvl, node))
+
+    if not pages:
+        pages.append({"page": 1, "content": markdown.strip() or fallback_title, "images": []})
+
+    max_page = len(pages)
+
+    def _fix_ranges(node: dict[str, Any]) -> tuple[int, int]:
+        children = node.get("nodes") or []
+        if not children:
+            s = min(max(1, int(node["start_index"] or 1)), max_page)
+            e = min(max(s, int(node["end_index"] or s)), max_page)
+            node["start_index"] = s
+            node["end_index"] = e
+            return s, e
+        c_starts: list[int] = []
+        c_ends: list[int] = []
+        for ch in children:
+            cs, ce = _fix_ranges(ch)
+            c_starts.append(cs)
+            c_ends.append(ce)
+        own_has_text = bool(node.get("_body"))
+        s = min([node["start_index"], *c_starts]) if own_has_text else min(c_starts)
+        e = max([node["end_index"], *c_ends]) if own_has_text else max(c_ends)
+        node["start_index"] = min(max(1, s), max_page)
+        node["end_index"] = min(max(node["start_index"], e), max_page)
+        return node["start_index"], node["end_index"]
+
+    for r in roots:
+        _fix_ranges(r)
+
+    return roots, pages
+
+
+def _summarize_markdown_tree(
+    roots: list[dict[str, Any]],
+    pages: list[dict[str, Any]],
+    doc_name: str,
+    model: str,
+    language: str,
+    api_key: str | None,
+    api_base: str | None,
+    max_workers: int = 4,
+) -> str:
+    """Populate concise LLM summaries on tree nodes and return overall description."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    import litellm
+
+    flat_nodes: list[dict[str, Any]] = []
+
+    def _collect(nodes: list[dict[str, Any]]) -> None:
+        for n in nodes:
+            flat_nodes.append(n)
+            if n.get("nodes"):
+                _collect(n["nodes"])
+
+    _collect(roots)
+
+    def _fallback_text(node: dict[str, Any]) -> str:
+        body = (node.get("_body") or "").strip()
+        if not body:
+            s = int(node.get("start_index") or 1)
+            e = int(node.get("end_index") or s)
+            joined = " ".join(p["content"] for p in pages[s - 1 : min(e, s + 1)])
+            body = joined.strip()
+        clean = " ".join(body.split())
+        return clean[:180] + ("…" if len(clean) > 180 else "")
+
+    def _summarize_one(node: dict[str, Any]) -> None:
+        from openkb.job_tracker import job_tracker
+
+        job_tracker.check_cancelled()
+        title = node.get("title", "")
+        step_id = job_tracker.step_start(f"tree: {title[:36]}")
+        s = int(node.get("start_index") or 1)
+        e = int(node.get("end_index") or s)
+        excerpt = "\n\n".join(p["content"] for p in pages[s - 1 : min(e, s + 2)])[:3500]
+        if not excerpt.strip():
+            node["summary"] = title
+            job_tracker.step_end(step_id, elapsed_s=0.0)
+            return
+        prompt = (
+            f"Summarize the following section '{title}' in 1-2 concise sentences in {language}. "
+            "Preserve key legal/academic terms, case names, and core arguments. Output ONLY the summary.\n\n"
+            f"{excerpt}"
+        )
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": 200,
+            "timeout": 45,
+        }
+        if api_key:
+            kwargs["api_key"] = api_key
+        if api_base:
+            kwargs["api_base"] = api_base
+        t0 = __import__("time").time()
+        try:
+            resp = litellm.completion(**kwargs)
+            content = (resp.choices[0].message.content or "").strip()
+            node["summary"] = content or _fallback_text(node)
+            job_tracker.step_end(step_id, elapsed_s=__import__("time").time() - t0, usage=resp.usage)
+        except Exception as exc:
+            logger.warning("Markdown tree node summary failed for '%s': %s", title, exc)
+            node["summary"] = _fallback_text(node)
+            job_tracker.step_end(step_id, elapsed_s=__import__("time").time() - t0, error=True)
+        job_tracker.check_cancelled()
+
+    # Cap concurrent LLM calls and gracefully summarize up to 80 nodes with LLM.
+    llm_nodes = flat_nodes[:80]
+    with ThreadPoolExecutor(max_workers=max(1, min(max_workers, 6))) as pool:
+        list(pool.map(_summarize_one, llm_nodes))
+    for n in flat_nodes[80:]:
+        n["summary"] = _fallback_text(n)
+
+    # Strip private _body helper field before persisting.
+    for n in flat_nodes:
+        n.pop("_body", None)
+
+    toc_preview = "\n".join(
+        f"- {n['title']} (pages {n['start_index']}-{n['end_index']}): {n['summary'][:120]}"
+        for n in flat_nodes[:25]
+    )
+    desc_prompt = (
+        f"Write a concise 1-sentence overall description of the document '{doc_name}' in {language}, "
+        f"based on its table of contents below. Output ONLY the description.\n\n{toc_preview}"
+    )
+    kwargs = {
+        "model": model,
+        "messages": [{"role": "user", "content": desc_prompt}],
+        "max_tokens": 160,
+        "timeout": 45,
+    }
+    if api_key:
+        kwargs["api_key"] = api_key
+    if api_base:
+        kwargs["api_base"] = api_base
+    try:
+        resp = litellm.completion(**kwargs)
+        desc = (resp.choices[0].message.content or "").strip()
+        if desc:
+            return desc
+    except Exception as exc:
+        logger.warning("Markdown doc description generation failed: %s", exc)
+    return flat_nodes[0]["summary"] if flat_nodes else doc_name
+
+
+def index_long_markdown(
+    md_path: Path,
+    kb_dir: Path,
+    doc_name: str | None = None,
+    bundle: Any | None = None,
+) -> IndexResult:
+    """Index a long Markdown document into a PageIndex-compatible heading tree."""
+    source_name = doc_name or md_path.stem
+    config = resolve_effective_config(kb_dir)[0]
+    model: str = str(config.get("model", "gpt-5.4"))
+    language: str = str(config.get("language", "en"))
+    concurrency = resolve_concurrency(config) or 4
+
+    api_key = getattr(bundle, "api_key", None) or os.environ.get("LLM_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    api_base = getattr(bundle, "openai_api_base", None) or os.environ.get("OPENAI_API_BASE")
+
+    markdown = md_path.read_text(encoding="utf-8", errors="ignore")
+    roots, pages = _parse_markdown_tree(markdown, fallback_title=source_name)
+    description = _summarize_markdown_tree(
+        roots,
+        pages,
+        doc_name=source_name,
+        model=model,
+        language=language,
+        api_key=api_key,
+        api_base=api_base,
+        max_workers=concurrency,
+    )
+
+    doc_id = f"mdtree_{source_name}"
+    tree = {
+        "doc_name": source_name,
+        "doc_description": description,
+        "structure": roots,
+    }
+    _write_long_doc_artifacts(tree, pages, source_name, doc_id, kb_dir, description=description)
+    logger.info(
+        "Long Markdown tree indexed %s -> %d virtual pages, %d top-level sections",
+        md_path.name,
+        len(pages),
+        len(roots),
+    )
+    return IndexResult(doc_id=doc_id, description=description, tree=tree, page_count=len(pages))
+

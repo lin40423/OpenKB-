@@ -15,8 +15,10 @@ import {
 import type { SseEvent } from '@/api/client'
 import { Switch } from '@/components/ui/switch'
 import { cn } from '@/lib/utils'
-import { UnLanguageDatalist, UN_LANG_LIST_ID } from '@/components/UnLanguageDatalist'
+import LanguagePickerInput from '@/components/LanguagePickerInput'
 import EntityTypesEditor from '@/components/EntityTypesEditor'
+import ModelPickerInput from '@/components/ModelPickerInput'
+import ConnectionTestControl from '@/components/ConnectionTestControl'
 
 const errMsg = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -244,6 +246,9 @@ function KbConfigSection({ kb }: { kb: string }) {
         effective={config.model}
         globalValue={config.global_values.model}
         busy={busy}
+        kb={kb}
+        apiKey={apiKeyInput}
+        apiBase={apiBase}
         onSet={(v) => setOverride('model', v.trim() === '' ? null : v.trim())}
         onRevert={() => setOverride('model', null)}
       />
@@ -321,20 +326,33 @@ function KbConfigSection({ kb }: { kb: string }) {
           className="mt-1.5 w-full h-9 rounded-md border border-input bg-transparent px-3 text-[13px] font-mono2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus:border-accent-brand"
         />
       </div>
-      <button
-        onClick={saveCredentials}
-        disabled={busy}
-        className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-accent-brand text-white text-[13px] font-medium hover:bg-accent-brand/90 shadow-sm transition-colors disabled:opacity-50"
-      >
-        {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}{t('kbSettings:saveCred')}
-      </button>
+      <div className="space-y-3">
+        <button
+          onClick={saveCredentials}
+          disabled={busy}
+          className="inline-flex items-center gap-1.5 h-9 px-4 rounded-xl bg-accent-brand text-white text-[13px] font-medium hover:bg-accent-brand/90 shadow-sm transition-colors disabled:opacity-50"
+        >
+          {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : null}{t('kbSettings:saveCred')}
+        </button>
+        <ConnectionTestControl
+          kb={kb}
+          model={config.model}
+          apiKey={apiKeyInput}
+          apiBase={apiBase}
+          disabled={busy}
+          onApplyFix={(fix) => {
+            if (fix.apiBase) setApiBase(fix.apiBase)
+            if (fix.model) void setOverride('model', fix.model)
+          }}
+        />
+      </div>
     </div>
   )
 }
 
 /** One scalar field: a 为本库覆盖 switch + inherited badge OR an override input. */
 function OverrideRow({
-  label, field, source, effective, globalValue, busy, numeric, onSet, onRevert,
+  label, field, source, effective, globalValue, busy, numeric, kb, apiKey, apiBase, onSet, onRevert,
 }: {
   label: string
   field: string
@@ -343,6 +361,9 @@ function OverrideRow({
   globalValue: string | null
   busy: boolean
   numeric?: boolean
+  kb?: string
+  apiKey?: string
+  apiBase?: string
   onSet: (value: string) => void
   onRevert: () => void
 }) {
@@ -358,7 +379,6 @@ function OverrideRow({
 
   return (
     <div>
-      {field === 'language' && <UnLanguageDatalist />}
       <div className="flex items-center justify-between">
         <label className="text-[12px] font-medium text-muted-foreground">{label}</label>
         <span className="flex items-center gap-2 text-[11px] text-muted-foreground">
@@ -372,9 +392,36 @@ function OverrideRow({
         </span>
       </div>
       {overridden ? (
+        field === 'model' ? (
+          <ModelPickerInput
+            value={draft}
+            disabled={busy}
+            kb={kb}
+            apiKey={apiKey}
+            apiBase={apiBase}
+            onChange={setDraft}
+            onCommit={(next) => {
+              if (next !== effective) onSet(next)
+            }}
+            onBlur={() => {
+              if (draft !== effective) onSet(draft)
+            }}
+          />
+        ) : field === 'language' ? (
+          <LanguagePickerInput
+            value={draft}
+            disabled={busy}
+            onChange={setDraft}
+            onCommit={(next) => {
+              if (next !== effective) onSet(next)
+            }}
+            onBlur={() => {
+              if (draft !== effective) onSet(draft)
+            }}
+          />
+        ) : (
         <input
           type={numeric ? 'number' : 'text'}
-          list={field === 'language' ? UN_LANG_LIST_ID : undefined}
           value={draft}
           disabled={busy}
           onChange={(e) => setDraft(e.target.value)}
@@ -397,6 +444,7 @@ function OverrideRow({
           }}
           className="mt-1.5 w-full h-9 rounded-md border border-input bg-transparent px-3 text-[13px] font-mono2 outline-none focus-visible:ring-2 focus-visible:ring-ring focus:border-accent-brand"
         />
+        )
       ) : (
         <div
           data-field={field}
